@@ -20,23 +20,10 @@ extension URLSession {
           let status = (response as? HTTPURLResponse)?.statusCode ?? 200
 
           if status >= 300 {
-            var body = Data()
-            for try await byte in bytes { body.append(byte) }
-            throw HTTPStreamError.unsuccessfulStatus(code: status, body: String(decoding: body, as: UTF8.self))
+            throw HTTPStreamError.unsuccessfulStatus(code: status, body: try await bytes.utf8String())
           }
 
-          var buffer = Data()
-          for try await byte in bytes {
-            if byte == UInt8(ascii: "\n") {
-              continuation.yield(Self.decodeLine(buffer))
-              buffer.removeAll(keepingCapacity: true)
-            } else {
-              buffer.append(byte)
-            }
-          }
-          if !buffer.isEmpty {
-            continuation.yield(Self.decodeLine(buffer))
-          }
+          try await bytes.yieldLines(to: continuation)
           continuation.finish()
         } catch {
           continuation.finish(throwing: error)
@@ -44,11 +31,5 @@ extension URLSession {
       }
       continuation.onTermination = { _ in task.cancel() }
     }
-  }
-
-  private static func decodeLine(_ data: Data) -> String {
-    var line = String(decoding: data, as: UTF8.self)
-    if line.hasSuffix("\r") { line.removeLast() }
-    return line
   }
 }

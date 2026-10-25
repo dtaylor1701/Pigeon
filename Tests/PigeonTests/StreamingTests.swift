@@ -2,38 +2,6 @@ import Foundation
 import Testing
 @testable import Pigeon
 
-/// Serves canned responses to `URLSession` without touching the network.
-final class StubURLProtocol: URLProtocol, @unchecked Sendable {
-  nonisolated(unsafe) static var responses: [String: (status: Int, body: Data)] = [:]
-  private static let lock = NSLock()
-
-  static func stub(_ url: URL, status: Int, body: String) {
-    lock.withLock { responses[url.absoluteString] = (status, Data(body.utf8)) }
-  }
-
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-  override func startLoading() {
-    guard let url = request.url, let stub = Self.lock.withLock({ Self.responses[url.absoluteString] }) else {
-      client?.urlProtocol(self, didFailWithError: URLError(.badURL))
-      return
-    }
-    let response = HTTPURLResponse(url: url, statusCode: stub.status, httpVersion: "HTTP/1.1", headerFields: nil)!
-    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-    client?.urlProtocol(self, didLoad: stub.body)
-    client?.urlProtocolDidFinishLoading(self)
-  }
-
-  override func stopLoading() {}
-
-  static func session() -> URLSession {
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.protocolClasses = [StubURLProtocol.self]
-    return URLSession(configuration: configuration)
-  }
-}
-
 @Suite("Streaming")
 struct StreamingTests {
   private func collect(_ stream: AsyncThrowingStream<String, Error>) async throws -> [String] {
@@ -42,17 +10,22 @@ struct StreamingTests {
     return lines
   }
 
-  @Test("Lines keep blanks, strip CRLF, and deliver an unterminated final line")
+  @Test("Lines keep blanks, strip CRLF, handle multi-byte UTF-8, and deliver an unterminated final line")
   func lines() async throws {
-    let url = URL(string: "https://stub.test/lines")!
-    StubURLProtocol.stub(url, status: 200, body: "data: a\r\n\r\ndata: b\nlast")
+    let url = try #require(URL(string: "https://stub.test/lines"))
+    StubURLProtocol.stub(url, status: 200, body: "data: 🐦\r\n\r\ndata: café\nlast")
     let lines = try await collect(StubURLProtocol.session().lines(for: URLRequest(url: url)))
-    #expect(lines == ["data: a", "", "data: b", "last"])
+    #expect(lines == ["data: 🐦", "", "data: café", "last"])
+
+    let emptyURL = try #require(URL(string: "https://stub.test/empty"))
+    StubURLProtocol.stub(emptyURL, status: 200, body: "")
+    let emptyLines = try await collect(StubURLProtocol.session().lines(for: URLRequest(url: emptyURL)))
+    #expect(emptyLines.isEmpty)
   }
 
   @Test("Unsuccessful status throws with the response body")
   func unsuccessfulStatus() async throws {
-    let url = URL(string: "https://stub.test/limited")!
+    let url = try #require(URL(string: "https://stub.test/limited"))
     StubURLProtocol.stub(url, status: 429, body: #"{"error":"slow down"}"#)
     await #expect(throws: HTTPStreamError.unsuccessfulStatus(code: 429, body: #"{"error":"slow down"}"#)) {
       _ = try await collect(StubURLProtocol.session().lines(for: URLRequest(url: url)))
@@ -82,12 +55,40 @@ struct StreamingTests {
 
   @Test("Line streams group into events")
   func eventStream() async throws {
-    let url = URL(string: "https://stub.test/events")!
+    let url = try #require(URL(string: "https://stub.test/events"))
     StubURLProtocol.stub(url, status: 200, body: "event: ping\ndata: 1\n\ndata: 2\n\n")
     var events: [ServerSentEvent] = []
     for try await event in StubURLProtocol.session().lines(for: URLRequest(url: url)).serverSentEvents() {
       events.append(event)
     }
     #expect(events == [ServerSentEvent(event: "ping", data: "1"), ServerSentEvent(data: "2")])
+  }
+
+  @Test("AsyncBytes allLines, serverSentEvents, and utf8String preserve response access and blank lines")
+  func asyncBytesLinesAndEvents() async throws {
+    let linesURL = try #require(URL(string: "https://stub.test/bytes-lines"))
+    StubURLProtocol.stub(linesURL, status: 200, body: "first\r\n\r\nsecond\ntrailing")
+    let (lineBytes, lineResponse) = try await StubURLProtocol.session().bytes(for: URLRequest(url: linesURL))
+    #expect((lineResponse as? HTTPURLResponse)?.statusCode == 200)
+    let lines = try await collect(lineBytes.allLines())
+    #expect(lines == ["first", "", "second", "trailing"])
+
+    let eventsURL = try #require(URL(string: "https://stub.test/bytes-events"))
+    StubURLProtocol.stub(eventsURL, status: 200, body: ": comment\r\nid: 42\r\nevent: update\r\ndata: hello\r\ndata: world\r\n\r\ndata: final")
+    let (eventBytes, eventResponse) = try await StubURLProtocol.session().bytes(for: URLRequest(url: eventsURL))
+    #expect((eventResponse as? HTTPURLResponse)?.statusCode == 200)
+    var events: [ServerSentEvent] = []
+    for try await event in eventBytes.serverSentEvents() {
+      events.append(event)
+    }
+    #expect(events == [
+      ServerSentEvent(event: "update", data: "hello\nworld", id: "42"),
+      ServerSentEvent(data: "final", id: "42"),
+    ])
+
+    let bodyURL = try #require(URL(string: "https://stub.test/bytes-body"))
+    StubURLProtocol.stub(bodyURL, status: 200, body: "full body text")
+    let (bodyBytes, _) = try await StubURLProtocol.session().bytes(for: URLRequest(url: bodyURL))
+    #expect(try await bodyBytes.utf8String() == "full body text")
   }
 }
