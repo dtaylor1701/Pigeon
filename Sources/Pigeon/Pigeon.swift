@@ -6,7 +6,7 @@ import Foundation
 
 /// A lightweight, type-safe HTTP client providing request encoding, response decoding,
 /// retry policies, and request/response interceptors over `URLSession`.
-open class Pigeon {
+open class Pigeon: @unchecked Sendable {
   /// The base host name for all relative requests (e.g. "api.example.com").
   public var host: String
 
@@ -244,12 +244,13 @@ open class Pigeon {
     _ method: HTTPMethod,
     path: URLPath,
     queryItems: [URLQueryItem]? = nil,
+    headers: [HTTPHeader] = [],
     body: Body?
   ) async throws -> ResponseData {
     var components = self.components(path: path)
     components.queryItems = queryItems
 
-    return try await request(method, components: components, headers: defaultHeaders(), body: body)
+    return try await request(method, components: components, headers: defaultHeaders() + headers, body: body)
   }
 
   /// Performs an HTTP request using the client's host and configured default headers, decoding the response.
@@ -260,30 +261,33 @@ open class Pigeon {
     _ method: HTTPMethod,
     path: URLPath,
     queryItems: [URLQueryItem]? = nil,
+    headers: [HTTPHeader] = [],
     body: Body?
   ) async throws -> ResponseContent {
     var components = self.components(path: path)
     components.queryItems = queryItems
 
-    return try await request(method, components: components, headers: defaultHeaders(), body: body)
+    return try await request(method, components: components, headers: defaultHeaders() + headers, body: body)
   }
 
   /// Performs an HTTP request using the client's host and configured default headers without a body.
   public func request(
     _ method: HTTPMethod,
     path: URLPath,
-    queryItems: [URLQueryItem]? = nil
+    queryItems: [URLQueryItem]? = nil,
+    headers: [HTTPHeader] = []
   ) async throws -> ResponseData {
-    try await request(method, path: path, queryItems: queryItems, body: Data?.none)
+    try await request(method, path: path, queryItems: queryItems, headers: headers, body: Data?.none)
   }
 
   /// Performs an HTTP request using the client's host and default headers without a body, decoding the response.
   public func request<ResponseContent: Decodable>(
     _ method: HTTPMethod,
     path: URLPath,
-    queryItems: [URLQueryItem]? = nil
+    queryItems: [URLQueryItem]? = nil,
+    headers: [HTTPHeader] = []
   ) async throws -> ResponseContent {
-    try await request(method, path: path, queryItems: queryItems, body: Data?.none)
+    try await request(method, path: path, queryItems: queryItems, headers: headers, body: Data?.none)
   }
 
   /// Compiles the default headers from the client's configuration (ContentType, Authorization, UserAgent).

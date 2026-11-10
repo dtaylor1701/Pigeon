@@ -1,10 +1,15 @@
 import Foundation
 
-public enum HTTPAuthorization {
+/// Represents an HTTP `Authorization` header credential.
+public enum HTTPAuthorization: Sendable, Equatable {
+  /// Basic authentication with a username and password.
   case basic(username: String, password: String)
+  /// Bearer token authentication.
   case bearer(token: String)
+  /// Custom authorization header value.
   case other(value: String)
 
+  /// The formatted value for the `Authorization` HTTP header.
   public var headerValue: String? {
     switch self {
     case .basic(let username, let password):
@@ -20,6 +25,7 @@ public enum HTTPAuthorization {
 }
 
 extension HTTPAuthorization: HTTPHeaderConvertable {
+  /// Converts this authorization value into an `HTTPHeader`.
   public func asHTTPHeader() -> HTTPHeader? {
     guard let value = headerValue else { return nil }
     return HTTPHeader(field: .authorization, value: value)

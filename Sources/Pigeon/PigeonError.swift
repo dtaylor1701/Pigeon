@@ -1,7 +1,10 @@
 import Foundation
 
-public enum PigeonError: Error {
+/// Errors thrown by `Pigeon` when constructing or executing HTTP requests.
+public enum PigeonError: Error, Sendable {
+  /// The request `URLComponents` could not be converted into a valid `URL`.
   case invalidURL
+  /// The server returned a non-2xx HTTP status code.
   case responseError(response: HTTPURLResponse, body: String?)
   static func responseError(_ responseData: ResponseData) -> PigeonError {
     return .responseError(
