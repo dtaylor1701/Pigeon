@@ -63,8 +63,24 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
   override func startLoading() {
+    var capturedRequest = request
+    if capturedRequest.httpBody == nil, let stream = capturedRequest.httpBodyStream {
+      stream.open()
+      defer { stream.close() }
+      var bodyData = Data()
+      var buffer = [UInt8](repeating: 0, count: 4096)
+      while stream.hasBytesAvailable {
+        let bytesRead = stream.read(&buffer, maxLength: buffer.count)
+        if bytesRead > 0 {
+          bodyData.append(buffer, count: bytesRead)
+        } else {
+          break
+        }
+      }
+      capturedRequest.httpBody = bodyData
+    }
     Self.lock.withLock {
-      Self.requests.append(request)
+      Self.requests.append(capturedRequest)
     }
 
     guard let url = request.url else {

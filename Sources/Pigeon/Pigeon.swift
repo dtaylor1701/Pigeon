@@ -31,8 +31,11 @@ open class Pigeon: @unchecked Sendable {
   /// The underlying URLSession used for network transport.
   public var session = URLSession(configuration: .default)
 
-  /// The JSONEncoder used to serialize request bodies.
+  /// The JSONEncoder used to serialize JSON request bodies.
   public var encoder = JSONEncoder()
+
+  /// The FormURLEncodedEncoder used to serialize `application/x-www-form-urlencoded` request bodies.
+  public var formEncoder = FormURLEncodedEncoder()
 
   /// The JSONDecoder used to deserialize response bodies.
   public var decoder = JSONDecoder()
@@ -67,7 +70,7 @@ open class Pigeon: @unchecked Sendable {
     var initialRequest = URLRequest(url: url)
     initialRequest.httpMethod = method.rawValue
     initialRequest.add(headers: headers)
-    initialRequest.httpBody = try encodeBody(body)
+    initialRequest.httpBody = try encodeBody(body, headers: headers)
 
     var attempt = 1
     while true {
@@ -309,10 +312,22 @@ open class Pigeon: @unchecked Sendable {
     return headers
   }
 
-  private func encodeBody<Body: Encodable>(_ body: Body?) throws -> Data? {
+  private func encodeBody<Body: Encodable>(_ body: Body?, headers: [HTTPHeader]) throws -> Data? {
     guard let body = body else { return nil }
     if let data = body as? Data { return data }
+    if isFormURLEncoded(headers: headers) {
+      return try formEncoder.encode(body, jsonEncoder: encoder)
+    }
     return try encoder.encode(body)
+  }
+
+  private func isFormURLEncoded(headers: [HTTPHeader]) -> Bool {
+    if let explicitContentType = headers.last(where: {
+      $0.field.caseInsensitiveCompare(HTTPHeaderField.contentType.rawValue) == .orderedSame
+    })?.value {
+      return explicitContentType.lowercased().hasPrefix(HTTPContentType.formURLEncoded.rawValue)
+    }
+    return contentType == .formURLEncoded
   }
 
   private func components(path: URLPath) -> URLComponents {
