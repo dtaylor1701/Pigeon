@@ -16,6 +16,7 @@ let package = Package(
             targets: ["Pigeon"]),
     ],
     dependencies: [
+        .package(path: "../Crow"),
         .package(path: "../Goose")
     ],
     targets: [
@@ -24,10 +25,15 @@ let package = Package(
         .target(
             name: "Pigeon",
             dependencies: [
+                .product(name: "Crow", package: "Crow"),
                 .product(name: "Goose", package: "Goose")
             ]),
         .testTarget(
             name: "PigeonTests",
-            dependencies: ["Pigeon"]),
+            dependencies: [
+                "Pigeon",
+                .product(name: "Goose", package: "Goose"),
+                .product(name: "GooseTestSupport", package: "Goose")
+            ]),
     ]
 )

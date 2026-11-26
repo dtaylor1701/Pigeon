@@ -6,6 +6,9 @@ import Foundation
 
 /// A lightweight, type-safe HTTP client providing request encoding, response decoding,
 /// retry policies, and request/response interceptors over `URLSession`.
+///
+/// - Note: Configuration properties (`host`, `scheme`, `port`, `interceptors`, etc.) are intended to be set before
+///   sharing an instance across concurrent tasks; session ownership transitions are synchronized internally.
 open class Pigeon: @unchecked Sendable {
   /// The base host name for all relative requests (e.g. "api.example.com").
   public var host: String
@@ -29,7 +32,22 @@ open class Pigeon: @unchecked Sendable {
   public var userAgent: String?
 
   /// The underlying URLSession used for network transport.
-  public var session = URLSession(configuration: .default)
+  ///
+  /// Assigning a new session automatically finishes and invalidates the previous session if it was owned by this
+  /// `Pigeon` instance (created via ``init(host:relativePath:tlsPolicy:configuration:)``).
+  public var session = URLSession(configuration: .default) {
+    didSet {
+      let ownedOld = sessionLock.withLock { () -> URLSession? in
+        guard ownsSession else { return nil }
+        ownsSession = false
+        return oldValue
+      }
+      ownedOld?.finishTasksAndInvalidate()
+    }
+  }
+
+  private let sessionLock = NSLock()
+  private var ownsSession = false
 
   /// The JSONEncoder used to serialize JSON request bodies.
   public var encoder = JSONEncoder()
@@ -57,6 +75,112 @@ open class Pigeon: @unchecked Sendable {
     self.host = host
     self.relativePath = relativePath
   }
+
+  #if canImport(Security)
+  /// Initializes a new Pigeon client backed by a `URLSession` configured with a ``TLSClientPolicy``.
+  ///
+  /// The created `URLSession` is owned by this `Pigeon` instance and automatically finished-and-invalidated in
+  /// `deinit` (unless replaced by assigning ``session`` or invalidated early via ``invalidateSession(cancelOutstandingTasks:)``).
+  /// - Parameters:
+  ///   - host: The base hostname.
+  ///   - relativePath: Optional base path components.
+  ///   - tlsPolicy: Client identity and server trust policy for the underlying `URLSession`.
+  ///   - configuration: `URLSessionConfiguration` for the delegated session (default: `.ephemeral`).
+  public convenience init(
+    host: String,
+    relativePath: URLPath = [],
+    tlsPolicy: TLSClientPolicy,
+    configuration: URLSessionConfiguration = .ephemeral
+  ) {
+    self.init(host: host, relativePath: relativePath)
+    let delegatedSession = tlsPolicy.makeURLSession(configuration: configuration)
+    self.session = delegatedSession
+    sessionLock.withLock {
+      self.ownsSession = true
+    }
+  }
+  #endif
+
+  deinit {
+    let owned = sessionLock.withLock { () -> Bool in
+      defer { ownsSession = false }
+      return ownsSession
+    }
+    if owned {
+      session.finishTasksAndInvalidate()
+    }
+  }
+
+  /// Invalidates the underlying ``session`` to release any retained `URLSessionDelegate`.
+  /// - Parameter cancelOutstandingTasks: When `true`, cancels active tasks immediately (`invalidateAndCancel()`);
+  ///   when `false`, allows active tasks to complete (`finishTasksAndInvalidate()`).
+  public func invalidateSession(cancelOutstandingTasks: Bool = false) {
+    sessionLock.withLock {
+      ownsSession = false
+    }
+    if cancelOutstandingTasks {
+      session.invalidateAndCancel()
+    } else {
+      session.finishTasksAndInvalidate()
+    }
+  }
+
+  // MARK: - WebSocket Connections
+
+  #if !canImport(FoundationNetworking)
+  /// Opens a typed ``WebSocketConnection`` using this client's configured host, scheme (`https` → `wss`,
+  /// `http` → `ws`), `relativePath`, `defaultHeaders()`, `interceptors`, and underlying ``session`` (including any
+  /// configured ``TLSClientPolicy``).
+  /// - Parameters:
+  ///   - path: Endpoint path components appended to ``relativePath``.
+  ///   - queryItems: Optional URL query items.
+  ///   - headers: Additional HTTP headers merged after ``defaultHeaders()``.
+  ///   - protocols: Optional WebSocket subprotocol identifiers (`Sec-WebSocket-Protocol`).
+  /// - Returns: A started ``WebSocketConnection`` ready for `send` and `receive`.
+  /// - Throws: ``WebSocketError/invalidURL`` if components cannot form a URL, or any error from interceptors/connect.
+  public func openWebSocket(
+    path: URLPath,
+    queryItems: [URLQueryItem]? = nil,
+    headers: [HTTPHeader] = [],
+    protocols: [String] = []
+  ) async throws -> WebSocketConnection {
+    var components = self.components(path: path)
+    components.scheme = scheme == .http ? "ws" : "wss"
+    components.queryItems = queryItems
+    guard let url = components.url else {
+      throw WebSocketError.invalidURL
+    }
+    return try await openWebSocket(url: url, headers: defaultHeaders() + headers, protocols: protocols)
+  }
+
+  /// Opens a typed ``WebSocketConnection`` for an explicit `url` using this client's `interceptors` and ``session``.
+  /// - Parameters:
+  ///   - url: The explicit `ws://` or `wss://` WebSocket URL.
+  ///   - headers: HTTP headers to attach to the upgrade request.
+  ///   - protocols: Optional WebSocket subprotocol identifiers (`Sec-WebSocket-Protocol`).
+  /// - Returns: A started ``WebSocketConnection`` ready for `send` and `receive`.
+  /// - Throws: Any error thrown by `interceptors` or ``WebSocketConnection/connect()``.
+  public func openWebSocket(
+    url: URL,
+    headers: [HTTPHeader] = [],
+    protocols: [String] = []
+  ) async throws -> WebSocketConnection {
+    var request = URLRequest(url: url)
+    request.add(headers: headers)
+    if !protocols.isEmpty {
+      request.setValue(
+        protocols.joined(separator: ", "),
+        forHTTPHeaderField: HTTPHeaderField.secWebSocketProtocol.rawValue
+      )
+    }
+    for interceptor in interceptors {
+      request = try await interceptor.adapt(request)
+    }
+    let connection = WebSocketConnection(session: session, request: request)
+    try await connection.connect()
+    return connection
+  }
+  #endif
 
   // MARK: - Performs request using service session.
 

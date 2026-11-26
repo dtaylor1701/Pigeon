@@ -10,4 +10,6 @@ public enum HTTPHeaderField: String, Sendable {
   case userAgent = "User-Agent"
   /// The `Accept` header field.
   case accept = "Accept"
+  /// The `Sec-WebSocket-Protocol` header field.
+  case secWebSocketProtocol = "Sec-WebSocket-Protocol"
 }
