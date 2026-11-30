@@ -1,4 +1,5 @@
 import Foundation
+import Goose
 
 #if canImport(CryptoKit)
 import CryptoKit
@@ -31,43 +32,24 @@ public struct SPKIFingerprint: Hashable, Sendable, CustomStringConvertible {
   /// Parses a 64-character hexadecimal SHA-256 digest (case-insensitive; either contiguous or
   /// 32 colon-separated two-digit pairs).
   public init?(hex: String) {
-    let pairs: [Substring]
+    let contiguousHex: String
     if hex.contains(":") {
       let split = hex.split(separator: ":", omittingEmptySubsequences: false)
       guard split.count == Self.byteCount, split.allSatisfy({ $0.count == 2 }) else {
         return nil
       }
-      pairs = split
+      contiguousHex = split.joined()
     } else {
-      guard hex.count == Self.byteCount * 2 else {
-        return nil
-      }
-      var chunks: [Substring] = []
-      chunks.reserveCapacity(Self.byteCount)
-      var idx = hex.startIndex
-      while idx < hex.endIndex {
-        let next = hex.index(idx, offsetBy: 2)
-        chunks.append(hex[idx..<next])
-        idx = next
-      }
-      pairs = chunks
+      contiguousHex = hex
     }
 
-    var bytes: [UInt8] = []
-    bytes.reserveCapacity(Self.byteCount)
-    for pair in pairs {
-      var iterator = pair.utf8.makeIterator()
-      guard let hiChar = iterator.next(),
-            let loChar = iterator.next(),
-            iterator.next() == nil,
-            let hi = Self.hexNibble(hiChar),
-            let lo = Self.hexNibble(loChar)
-      else {
-        return nil
-      }
-      bytes.append((hi << 4) | lo)
+    guard contiguousHex.utf8.count == Self.byteCount * 2,
+          let parsed = Data(hexEncoded: contiguousHex),
+          parsed.count == Self.byteCount
+    else {
+      return nil
     }
-    self.digest = Data(bytes)
+    self.digest = parsed
   }
 
   #if canImport(CryptoKit)
@@ -99,32 +81,11 @@ public struct SPKIFingerprint: Hashable, Sendable, CustomStringConvertible {
 
   /// Lowercase 64-character hexadecimal representation of the 32-byte digest.
   public var hex: String {
-    var bytes: [UInt8] = []
-    bytes.reserveCapacity(Self.byteCount * 2)
-    for byte in digest {
-      bytes.append(Self.lowercaseHexDigits[Int(byte >> 4)])
-      bytes.append(Self.lowercaseHexDigits[Int(byte & 0x0F)])
-    }
-    return String(decoding: bytes, as: UTF8.self)
+    digest.hexEncodedString
   }
 
   /// A shortened `sha256/<16-hex-prefix>…` summary suitable for logs and diagnostics.
   public var description: String {
     "sha256/\(hex.prefix(16))…"
-  }
-
-  private static let lowercaseHexDigits: [UInt8] = Array("0123456789abcdef".utf8)
-
-  private static func hexNibble(_ utf8Byte: UInt8) -> UInt8? {
-    switch utf8Byte {
-    case UInt8(ascii: "0")...UInt8(ascii: "9"):
-      return utf8Byte - UInt8(ascii: "0")
-    case UInt8(ascii: "a")...UInt8(ascii: "f"):
-      return utf8Byte - UInt8(ascii: "a") + 10
-    case UInt8(ascii: "A")...UInt8(ascii: "F"):
-      return utf8Byte - UInt8(ascii: "A") + 10
-    default:
-      return nil
-    }
   }
 }

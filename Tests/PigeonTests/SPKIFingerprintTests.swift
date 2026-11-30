@@ -36,15 +36,25 @@ struct SPKIFingerprintTests {
     let fromUpperColon = try #require(SPKIFingerprint(hex: hexUpperColon))
     #expect(fromLower.digest == expected)
     #expect(fromUpperColon == fromLower)
+    #expect(fromLower.hex == hexLower)
+    #expect(fromUpperColon.hex == hexLower)
 
-    // Rejects short/long, invalid chars, `+` sign prefixes, and malformed colons
+    // Rejects empty, short/long, invalid chars, `0x` prefix, whitespace, `+` sign prefixes, and malformed colons
+    #expect(SPKIFingerprint(hex: "") == nil)
     #expect(SPKIFingerprint(hex: "abcd") == nil)
     #expect(SPKIFingerprint(hex: String(repeating: "zz", count: 32)) == nil)
     #expect(SPKIFingerprint(hex: hexLower + "00") == nil)
+    #expect(SPKIFingerprint(hex: "0x" + String(repeating: "ab", count: 31)) == nil)
+    #expect(SPKIFingerprint(hex: " " + String(hexLower.dropFirst())) == nil)
+    #expect(SPKIFingerprint(hex: String(hexLower.dropLast()) + " ") == nil)
     #expect(SPKIFingerprint(hex: String(repeating: "+0", count: 32)) == nil)
     #expect(SPKIFingerprint(hex: String(repeating: "-a", count: 32)) == nil)
     #expect(SPKIFingerprint(hex: hexLower.dropLast(2) + "::") == nil)
     #expect(SPKIFingerprint(hex: "a:bcd" + String(repeating: "00", count: 30)) == nil)
+    #expect(SPKIFingerprint(hex: String(repeating: "00:", count: 30) + "00") == nil) // 31 pairs
+    #expect(SPKIFingerprint(hex: String(repeating: "00:", count: 32) + "00") == nil) // 33 pairs
+    #expect(SPKIFingerprint(hex: String(repeating: "00:", count: 31) + "zz") == nil)
+    #expect(SPKIFingerprint(hex: String(repeating: "00:", count: 31) + "1\u{0301}2") == nil)
   }
 
   @Test("SecKey and SecCertificate produce identical canonical DER SPKI and fingerprint for P-256")
