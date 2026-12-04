@@ -1,7 +1,11 @@
 import Foundation
 
+#if canImport(FoundationNetworking)
+  @preconcurrency import FoundationNetworking
+#endif
+
 /// Errors thrown by `Pigeon` when constructing or executing HTTP requests.
-public enum PigeonError: Error, Sendable {
+public enum PigeonError: Error, @unchecked Sendable {
   /// The request `URLComponents` could not be converted into a valid `URL`.
   case invalidURL
   /// The server returned a non-2xx HTTP status code.

@@ -71,7 +71,7 @@ public struct FormURLEncodedEncoder: Sendable {
   }
 
   private static func isBoolean(_ number: NSNumber) -> Bool {
-    #if canImport(CoreFoundation)
+    #if canImport(CoreFoundation) && !os(Linux)
       return CFGetTypeID(number) == CFBooleanGetTypeID()
     #else
       return type(of: number) == type(of: NSNumber(value: true))
